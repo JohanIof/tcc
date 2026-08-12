@@ -1,0 +1,29 @@
+name: Verificação
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            server/package-lock.json
+            simulator/package-lock.json
+      - run: npm ci
+      - run: npm --prefix server ci
+      - run: npm --prefix simulator ci
+      - run: npm run typecheck
+      - run: npm run build:all
+      - run: npm run test:all
+      - run: npm audit --omit=dev
+      - run: npm --prefix server audit --omit=dev
+      - run: npm --prefix simulator audit --omit=dev

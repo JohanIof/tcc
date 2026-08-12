@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Simulador IoT — Irrigação</title>
+  <style>
+    :root{font-family:Inter,system-ui,sans-serif;color:#17352b;background:#f1f7f3}body{margin:0;padding:32px}main{max-width:760px;margin:auto}.card{background:#fff;border:1px solid #d9e8df;border-radius:16px;padding:24px;box-shadow:0 8px 30px #17352b12}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}.metric{background:#f7fbf8;border-radius:12px;padding:16px}.metric span{display:block;color:#5a746a;font-size:.85rem}.metric strong{font-size:1.5rem}.controls{display:flex;flex-wrap:wrap;gap:8px;margin:20px 0}button,input{font:inherit}button{border:0;border-radius:10px;padding:10px 14px;background:#dcebe3;color:#17352b;cursor:pointer}button.primary{background:#287a57;color:white}button.active{outline:3px solid #79bd99}input{width:90px;padding:9px;border:1px solid #aac7b7;border-radius:9px}.error{color:#a32727;word-break:break-word}.ok{color:#287a57}small{color:#657b72}
+  </style>
+</head>
+<body><main><h1>Simulador IoT</h1><p>Controle determinístico para testes e demonstração da irrigação.</p><section class="card">
+    <div class="grid">
+      <div class="metric"><span>Umidade</span><strong id="moisture">—</strong></div>
+      <div class="metric"><span>Temperatura</span><strong id="temperature">—</strong></div>
+      <div class="metric"><span>Válvula confirmada</span><strong id="valve">—</strong></div>
+      <div class="metric"><span>Mensagens</span><strong id="messages">—</strong></div>
+    </div>
+    <h2>Cenário</h2><div class="controls" id="scenarios">
+      <button data-scenario="normal">Normal</button><button data-scenario="dry">Solo seco</button><button data-scenario="offline">Offline</button><button data-scenario="ack-failure">Falha no acionamento</button>
+    </div>
+    <div class="controls"><input id="moisture-input" type="number" min="0" max="100" value="35"><button id="set-moisture">Definir umidade</button><button id="toggle" class="primary">Pausar</button></div>
+    <p id="connection"></p><p id="error" class="error"></p><small>A válvula só muda depois que o simulador confirma o comando recebido da API.</small>
+  </section></main>
+<script>
+let state;
+async function call(path, body){await fetch(path,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)})}
+async function refresh(){state=await fetch('/api/state').then(r=>r.json());moisture.textContent=state.soilMoisturePercent.toFixed(1)+'%';temperature.textContent=state.temperatureCelsius.toFixed(1)+'°C';valve.textContent=state.valveState==='OPEN'?'ABERTA':'FECHADA';messages.textContent=state.readingsSent+' / '+state.commandsHandled;connection.textContent=state.running?'Simulação em execução':'Simulação pausada';connection.className=state.running?'ok':'';error.textContent=state.lastError||'';toggle.textContent=state.running?'Pausar':'Continuar';document.querySelectorAll('[data-scenario]').forEach(b=>b.classList.toggle('active',b.dataset.scenario===state.scenario))}
+scenarios.onclick=async e=>{if(e.target.dataset.scenario){await call('/api/scenario',{scenario:e.target.dataset.scenario});refresh()}};
+document.querySelector('#set-moisture').onclick=async()=>{await call('/api/moisture',{value:Number(document.querySelector('#moisture-input').value)});refresh()};
+toggle.onclick=async()=>{await call('/api/running',{running:!state.running});refresh()};
+setInterval(refresh,1000);refresh();
+</script></body></html>

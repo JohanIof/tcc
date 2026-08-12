@@ -1,0 +1,299 @@
+openapi: 3.1.0
+info:
+  title: API de Irrigação IoT
+  version: 1.0.0
+  description: Contrato substituível entre o aplicativo, o backend e um simulador ou ESP32.
+servers:
+  - url: http://localhost:3001
+    description: Desenvolvimento local
+tags:
+  - name: Dispositivo
+  - name: Aplicativo
+paths:
+  /health:
+    get:
+      summary: Verifica a disponibilidade da API
+      responses:
+        "200":
+          description: API disponível
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service, apiVersion]
+                properties:
+                  status: { const: ok }
+                  service: { type: string }
+                  apiVersion: { const: v1 }
+  /api/v1/devices/{deviceId}/telemetry:
+    post:
+      tags: [Dispositivo]
+      summary: Registra uma leitura idempotente e avalia a automação
+      security: [{ DeviceKey: [] }]
+      parameters: [{ $ref: "#/components/parameters/DeviceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/Telemetry" }
+      responses:
+        "202": { description: Nova leitura aceita }
+        "200": { description: Reenvio idempotente já conhecido }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/devices/{deviceId}/commands/next:
+    get:
+      tags: [Dispositivo]
+      summary: Obtém o comando pendente mais antigo
+      description: O mesmo comando pode ser devolvido até receber confirmação. O dispositivo deve aplicar cada commandId no máximo uma vez.
+      security: [{ DeviceKey: [] }]
+      parameters: [{ $ref: "#/components/parameters/DeviceId" }]
+      responses:
+        "200":
+          description: Comando pendente ou null
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [command]
+                properties:
+                  command:
+                    oneOf:
+                      - { $ref: "#/components/schemas/Command" }
+                      - { type: "null" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+  /api/v1/devices/{deviceId}/commands/{commandId}/ack:
+    post:
+      tags: [Dispositivo]
+      summary: Confirma sucesso ou falha do comando
+      security: [{ DeviceKey: [] }]
+      parameters:
+        - { $ref: "#/components/parameters/DeviceId" }
+        - { $ref: "#/components/parameters/CommandId" }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CommandAck" }
+      responses:
+        "200":
+          description: Estado final persistido
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [command]
+                properties: { command: { $ref: "#/components/schemas/Command" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/devices/{deviceId}/commands:
+    post:
+      tags: [Aplicativo]
+      summary: Solicita abertura ou fechamento manual
+      security: [{ FirebaseBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/DeviceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateCommand" }
+      responses:
+        "202":
+          description: Comando criado ou comando idempotente já pendente
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [command]
+                properties: { command: { $ref: "#/components/schemas/Command" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "409": { $ref: "#/components/responses/Conflict" }
+  /api/v1/commands/{commandId}:
+    get:
+      tags: [Aplicativo]
+      summary: Consulta o estado de um comando do usuário
+      security: [{ FirebaseBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/CommandId" }]
+      responses:
+        "200":
+          description: Estado atual
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [command]
+                properties: { command: { $ref: "#/components/schemas/Command" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/devices/{deviceId}:
+    get:
+      tags: [Aplicativo]
+      summary: Consulta telemetria, presença e estados solicitado/confirmado
+      description: A consulta materializa um evento DEVICE_OFFLINE uma única vez para cada última leitura vencida.
+      security: [{ FirebaseBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/DeviceId" }]
+      responses:
+        "200":
+          description: Estado do dispositivo
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [device]
+                properties: { device: { $ref: "#/components/schemas/DeviceStatus" } }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /api/v1/devices/{deviceId}/automation:
+    patch:
+      tags: [Aplicativo]
+      summary: Configura limiares e duração máxima
+      security: [{ FirebaseBearer: [] }]
+      parameters: [{ $ref: "#/components/parameters/DeviceId" }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AutomationSettings" }
+      responses:
+        "200":
+          description: Configuração persistida
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [automation]
+                properties: { automation: { $ref: "#/components/schemas/AutomationSettings" } }
+        "400": { $ref: "#/components/responses/ValidationError" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "404": { $ref: "#/components/responses/NotFound" }
+components:
+  securitySchemes:
+    DeviceKey:
+      type: apiKey
+      in: header
+      name: X-Device-Key
+    FirebaseBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: Firebase ID token
+  parameters:
+    DeviceId:
+      name: deviceId
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 128 }
+    CommandId:
+      name: commandId
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+  schemas:
+    ValveState:
+      type: string
+      enum: [OPEN, CLOSED]
+    Telemetry:
+      type: object
+      additionalProperties: false
+      required: [schemaVersion, readingId, recordedAt, soilMoisturePercent, temperatureCelsius, valveState]
+      properties:
+        schemaVersion: { const: "1.0" }
+        readingId: { type: string, minLength: 1, maxLength: 128 }
+        recordedAt: { type: string, format: date-time }
+        soilMoisturePercent: { type: number, minimum: 0, maximum: 100 }
+        temperatureCelsius: { type: number, minimum: -30, maximum: 80 }
+        valveState: { $ref: "#/components/schemas/ValveState" }
+    AutomationSettings:
+      type: object
+      additionalProperties: false
+      description: stopThresholdPercent deve ser estritamente maior que startThresholdPercent.
+      required: [enabled, startThresholdPercent, stopThresholdPercent, maximumDurationSeconds]
+      properties:
+        enabled: { type: boolean }
+        startThresholdPercent: { type: number, minimum: 0, maximum: 99 }
+        stopThresholdPercent: { type: number, minimum: 1, maximum: 100 }
+        maximumDurationSeconds: { type: integer, minimum: 1, maximum: 86400 }
+    CreateCommand:
+      type: object
+      additionalProperties: false
+      required: [type, desiredState]
+      properties:
+        type: { const: SET_VALVE }
+        desiredState: { $ref: "#/components/schemas/ValveState" }
+        maximumDurationSeconds: { type: integer, minimum: 1, maximum: 86400 }
+    Command:
+      type: object
+      required: [commandId, deviceId, ownerUid, type, desiredState, source, status, requestedAt, expiresAt]
+      properties:
+        commandId: { type: string, format: uuid }
+        deviceId: { type: string }
+        ownerUid: { type: string }
+        type: { const: SET_VALVE }
+        desiredState: { $ref: "#/components/schemas/ValveState" }
+        source: { type: string, enum: [MANUAL, AUTOMATIC] }
+        status: { type: string, enum: [PENDING, ACKNOWLEDGED, REJECTED, FAILED, TIMEOUT] }
+        requestedAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        maximumDurationSeconds: { type: integer }
+        acknowledgedAt: { type: string, format: date-time }
+        appliedState: { $ref: "#/components/schemas/ValveState" }
+        error: { type: string }
+    CommandAck:
+      oneOf:
+        - type: object
+          additionalProperties: false
+          required: [result, appliedState, acknowledgedAt]
+          properties:
+            result: { const: ACKNOWLEDGED }
+            appliedState: { $ref: "#/components/schemas/ValveState" }
+            acknowledgedAt: { type: string, format: date-time }
+        - type: object
+          additionalProperties: false
+          required: [result, acknowledgedAt, error]
+          properties:
+            result: { type: string, enum: [REJECTED, FAILED] }
+            acknowledgedAt: { type: string, format: date-time }
+            error: { type: string, minLength: 1, maxLength: 500 }
+    DeviceStatus:
+      type: object
+      required: [deviceId, name, siteId, online, lastSeenAt, latestTelemetry, confirmedValveState, requestedValveState, automation]
+      properties:
+        deviceId: { type: string }
+        name: { type: string }
+        siteId: { type: string }
+        online: { type: boolean }
+        lastSeenAt: { oneOf: [{ type: string, format: date-time }, { type: "null" }] }
+        latestTelemetry: { oneOf: [{ $ref: "#/components/schemas/Telemetry" }, { type: "null" }] }
+        confirmedValveState: { $ref: "#/components/schemas/ValveState" }
+        requestedValveState: { oneOf: [{ $ref: "#/components/schemas/ValveState" }, { type: "null" }] }
+        automation: { $ref: "#/components/schemas/AutomationSettings" }
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+        message: { type: string }
+  responses:
+    ValidationError:
+      description: Corpo ou parâmetro inválido
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthorized:
+      description: Credencial ausente ou inválida
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    NotFound:
+      description: Recurso não encontrado ou não pertencente ao usuário
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Conflict:
+      description: Comando incompatível já pendente ou comando já finalizado
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
